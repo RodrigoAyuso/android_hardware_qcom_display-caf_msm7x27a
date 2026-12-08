@@ -252,7 +252,8 @@ int Overlay::initOverlay() {
         }
     }
 
-    if (mdpVersion < qdutils::MDSS_V5) {
+    if (qdutils::MDPVersion::getInstance().hasOverlay() &&
+            mdpVersion < qdutils::MDSS_V5) {
         msmfb_mixer_info_req  req;
         mdp_mixer_info *minfo = NULL;
         char name[64];

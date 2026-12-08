@@ -106,7 +106,7 @@ static void reset(hwc_context_t *ctx, int numDisplays,
     ctx->isPaddingRound = false;
     memset(ctx->listStats, 0, sizeof(ctx->listStats));
     for(int i = 0; i < HWC_NUM_DISPLAY_TYPES; i++) {
-        hwc_display_contents_1_t *list = displays[i];
+        hwc_display_contents_1_t *list = i < numDisplays ? displays[i] : NULL;
         // XXX:SurfaceFlinger no longer guarantees that this
         // value is reset on every prepare. However, for the layer
         // cache we need to reset it.
@@ -141,11 +141,14 @@ static void reset(hwc_context_t *ctx, int numDisplays,
 
 //clear prev layer prop flags and realloc for current frame
 static void reset_layer_prop(hwc_context_t* ctx, int dpy, int numAppLayers) {
-    if(ctx->layerProp[dpy]) {
-       delete[] ctx->layerProp[dpy];
-       ctx->layerProp[dpy] = NULL;
+    const size_t count = static_cast<size_t>(numAppLayers);
+    if (!ctx->layerProp[dpy] || ctx->layerPropCapacity[dpy] < count) {
+        delete[] ctx->layerProp[dpy];
+        ctx->layerProp[dpy] = new LayerProp[count];
+        ctx->layerPropCapacity[dpy] = count;
     }
-    ctx->layerProp[dpy] = new LayerProp[numAppLayers];
+    for (size_t i = 0; i < count; ++i)
+        ctx->layerProp[dpy][i].mFlags = 0;
 }
 
 
@@ -264,7 +267,7 @@ static int hwc_prepare(hwc_composer_device_1 *dev, size_t numDisplays,
     ctx->mRotMgr->configBegin();
     ctx->mNeedsRotator = false;
 
-    for (int32_t i = numDisplays; i >= 0; i--) {
+    for (size_t i = numDisplays; i-- > 0;) {
         hwc_display_contents_1_t *list = displays[i];
         int dpy = getDpyforExternalDisplay(ctx, i);
         switch(dpy) {
@@ -490,7 +493,7 @@ static int hwc_set_primary(hwc_context_t *ctx, hwc_display_contents_1_t* list) {
     ATRACE_CALL();
     int ret = 0;
     const int dpy = HWC_DISPLAY_PRIMARY;
-    if (LIKELY(list) && ctx->dpyAttr[dpy].isActive) {
+    if (LIKELY(list && list->numHwLayers > 0) && ctx->dpyAttr[dpy].isActive) {
         uint32_t last = list->numHwLayers - 1;
         hwc_layer_1_t *fbLayer = &list->hwLayers[last];
         int fd = -1; //FenceFD from the Copybit(valid in async mode)
@@ -547,7 +550,7 @@ static int hwc_set_external(hwc_context_t *ctx,
     const int dpy = HWC_DISPLAY_EXTERNAL;
 
 
-    if (LIKELY(list) && ctx->dpyAttr[dpy].isActive &&
+    if (LIKELY(list && list->numHwLayers > 0) && ctx->dpyAttr[dpy].isActive &&
         ctx->dpyAttr[dpy].connected &&
         !ctx->dpyAttr[dpy].isPause) {
         uint32_t last = list->numHwLayers - 1;
@@ -606,7 +609,7 @@ static int hwc_set_virtual(hwc_context_t *ctx,
     const int dpy = HWC_DISPLAY_VIRTUAL;
 
 
-    if (LIKELY(list) && ctx->dpyAttr[dpy].isActive &&
+    if (LIKELY(list && list->numHwLayers > 0) && ctx->dpyAttr[dpy].isActive &&
             ctx->dpyAttr[dpy].connected &&
             !ctx->dpyAttr[dpy].isPause) {
         uint32_t last = list->numHwLayers - 1;
@@ -669,7 +672,7 @@ static int hwc_set(hwc_composer_device_1 *dev,
 {
     int ret = 0;
     hwc_context_t* ctx = (hwc_context_t*)(dev);
-    for (uint32_t i = 0; i <= numDisplays; i++) {
+    for (size_t i = 0; i < numDisplays; i++) {
         hwc_display_contents_1_t* list = displays[i];
         int dpy = getDpyforExternalDisplay(ctx, i);
         switch(dpy) {

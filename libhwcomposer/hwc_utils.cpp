@@ -244,6 +244,9 @@ void closeContext(hwc_context_t *ctx)
             delete ctx->mLayerRotMap[i];
             ctx->mLayerRotMap[i] = NULL;
         }
+        delete[] ctx->layerProp[i];
+        ctx->layerProp[i] = NULL;
+        ctx->layerPropCapacity[i] = 0;
         if(ctx->mHwcDebug[i]) {
             delete ctx->mHwcDebug[i];
             ctx->mHwcDebug[i] = NULL;
@@ -1012,7 +1015,7 @@ void closeAcquireFds(hwc_display_contents_1_t* list) {
 int hwc_sync(hwc_context_t *ctx, hwc_display_contents_1_t* list, int dpy,
         int fd) {
     int ret = 0;
-    int acquireFd[MAX_NUM_APP_LAYERS];
+    int acquireFd[MAX_NUM_APP_LAYERS + 1];
     int count = 0;
     int releaseFd = -1;
 #ifdef USE_RETIRE_FENCE

@@ -65,7 +65,8 @@ static void *vsync_loop(void *param)
     const int MAX_DATA = 64;
     static char vdata[MAX_DATA];
 
-    uint64_t cur_timestamp=0;
+    uint64_t cur_timestamp = 0;
+    uint64_t last_timestamp = 0;
     ssize_t len = -1;
     int fd_timestamp = -1;
     bool fb1_vsync = false;
@@ -97,26 +98,30 @@ static void *vsync_loop(void *param)
 
     do {
         if (LIKELY(!ctx->vstate.fakevsync)) {
-            len = pread(fd_timestamp, vdata, MAX_DATA, 0);
-            if (len < 0) {
-                // If the read was just interrupted - it is not a fatal error
-                // In either case, just continue.
-                if (errno != EAGAIN &&
-                    errno != EINTR  &&
-                    errno != EBUSY) {
-                    ALOGE ("FATAL:%s:not able to read file:%s, %s",
-                           __FUNCTION__,
-                           vsync_timestamp_fb0, strerror(errno));
-                }
+            len = pread(fd_timestamp, vdata, MAX_DATA - 1, 0);
+            if (len <= 0) {
+                if (len < 0 && errno == EINTR)
+                    continue;
+                usleep(16667);
                 continue;
             }
-            // extract timestamp
-            const char *str = vdata;
-            if (!strncmp(str, "VSYNC=", strlen("VSYNC="))) {
-                cur_timestamp = strtoull(str + strlen("VSYNC="), NULL, 0);
+            vdata[len] = '\0';
+            if (strncmp(vdata, "VSYNC=", 6) != 0) {
+                usleep(16667);
+                continue;
             }
+            char *end = NULL;
+            errno = 0;
+            cur_timestamp = strtoull(vdata + 6, &end, 10);
+            if (errno || end == vdata + 6 ||
+                    cur_timestamp == 0 || cur_timestamp <= last_timestamp) {
+                usleep(16667);
+                continue;
+            }
+            last_timestamp = cur_timestamp;
         } else {
-            usleep(16666);
+            const uint32_t period = ctx->dpyAttr[dpy].vsync_period;
+            usleep(period >= 1000000 ? period / 1000 : 16667);
             cur_timestamp = systemTime();
         }
         // send timestamp to HAL
