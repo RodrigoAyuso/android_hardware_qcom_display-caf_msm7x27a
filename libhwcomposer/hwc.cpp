@@ -36,6 +36,7 @@
 #include "external.h"
 #include "hwc_copybit.h"
 #include "profiler.h"
+#include "hwc_mdp303_vee3.h"
 
 using namespace qhwc;
 using namespace overlay;
@@ -103,6 +104,9 @@ static void hwc_registerProcs(struct hwc_composer_device_1* dev,
 //Helper
 static void reset(hwc_context_t *ctx, int numDisplays,
                   hwc_display_contents_1_t** displays) {
+#ifdef USE_MDP3
+    vee3mdp::beginFrame(ctx);
+#endif
     ctx->isPaddingRound = false;
     memset(ctx->listStats, 0, sizeof(ctx->listStats));
     for(int i = 0; i < HWC_NUM_DISPLAY_TYPES; i++) {
@@ -173,6 +177,9 @@ static int hwc_prepare_primary(hwc_composer_device_1 *dev,
         // (only for 8960 which has  dedicated 2D core)
         if((ret < 1) && (ctx->mSocId == NON_PRO_8960_SOC_ID) && ctx->mCopyBit[dpy])
             ctx->mCopyBit[dpy]->prepare(ctx, list, dpy);
+#endif
+#ifdef USE_MDP3
+        vee3mdp::prepare(ctx, list);
 #endif
     }
     return 0;
@@ -297,6 +304,7 @@ static int hwc_eventControl(struct hwc_composer_device_1* dev, int dpy,
     int ret = 0;
     hwc_context_t* ctx = (hwc_context_t*)(dev);
 
+    if (dpy < 0 || dpy >= HWC_NUM_DISPLAY_TYPES) return -EINVAL;
     if(!ctx->dpyAttr[dpy].isActive) {
         ALOGE("Display is blanked - Cannot %s vsync",
               enable ? "enable" : "disable");
@@ -489,13 +497,21 @@ static int hwc_query(struct hwc_composer_device_1* dev,
 }
 
 
-static int hwc_set_primary(hwc_context_t *ctx, hwc_display_contents_1_t* list) {
+static int hwc_set_primary_impl(hwc_context_t *ctx, hwc_display_contents_1_t* list) {
     ATRACE_CALL();
     int ret = 0;
     const int dpy = HWC_DISPLAY_PRIMARY;
     if (LIKELY(list && list->numHwLayers > 0) && ctx->dpyAttr[dpy].isActive) {
         uint32_t last = list->numHwLayers - 1;
         hwc_layer_1_t *fbLayer = &list->hwLayers[last];
+#ifdef USE_MDP3
+        if (ctx->mdp303Selected) {
+            const int status = vee3mdp::compose(ctx, list);
+            // On failure, no attempt to fake a GLES frame in set().
+            closeAcquireFds(list);
+            return status;
+        }
+#endif
         int fd = -1; //FenceFD from the Copybit(valid in async mode)
         bool copybitDone = false;
         if(ctx->mCopyBit[dpy])
@@ -541,6 +557,19 @@ static int hwc_set_primary(hwc_context_t *ctx, hwc_display_contents_1_t* list) {
     return ret;
 }
 
+static int hwc_set_primary(hwc_context_t *ctx, hwc_display_contents_1_t* list) {
+#ifdef USE_MDP3
+    if (vee3mdp::isTarget(ctx) && list && list->numHwLayers > 0 &&
+            ctx->dpyAttr[HWC_DISPLAY_PRIMARY].isActive) {
+        const bool selected = ctx->mdp303Selected;
+        const nsecs_t start = systemTime();
+        const int result = hwc_set_primary_impl(ctx, list);
+        vee3mdp::finishSet(ctx, selected, result, start);
+        return result;
+    }
+#endif
+    return hwc_set_primary_impl(ctx, list);
+}
 static int hwc_set_external(hwc_context_t *ctx,
                             hwc_display_contents_1_t* list)
 {
@@ -671,6 +700,9 @@ static int hwc_set(hwc_composer_device_1 *dev,
                    hwc_display_contents_1_t** displays)
 {
     int ret = 0;
+#ifdef USE_MDP3
+    int mdp303Status = 0;
+#endif
     hwc_context_t* ctx = (hwc_context_t*)(dev);
     for (size_t i = 0; i < numDisplays; i++) {
         hwc_display_contents_1_t* list = displays[i];
@@ -678,6 +710,9 @@ static int hwc_set(hwc_composer_device_1 *dev,
         switch(dpy) {
             case HWC_DISPLAY_PRIMARY:
                 ret = hwc_set_primary(ctx, list);
+#ifdef USE_MDP3
+                if (ctx->mdp303Selected) mdp303Status = ret;
+#endif
                 break;
             case HWC_DISPLAY_EXTERNAL:
                 ret = hwc_set_external(ctx, list);
@@ -692,6 +727,10 @@ static int hwc_set(hwc_composer_device_1 *dev,
 
     for (size_t i = 0; i < numDisplays; i++) {
         hwc_display_contents_1_t* list = displays[i];
+#ifdef USE_MDP3
+        if (i == HWC_DISPLAY_PRIMARY && ctx->mdp303Selected && mdp303Status == 0)
+            continue;
+#endif
         if (list) {
             if (list->retireFenceFd >= 0) {
                 close(list->retireFenceFd);
@@ -713,7 +752,16 @@ static int hwc_set(hwc_composer_device_1 *dev,
     //Was locked at the beginning of prepare
     //Composition cycle is complete signal all waiting threads
     ctx->mDrawLock.signal();
+#ifdef USE_MDP3
+    const bool requestInvalidate = ctx->mdp303Invalidate;
+    ctx->mdp303Invalidate = false;
+#endif
     ctx->mDrawLock.unlock();
+#ifdef USE_MDP3
+    if (requestInvalidate && ctx->proc && ctx->proc->invalidate)
+        ctx->proc->invalidate(ctx->proc);
+    if (mdp303Status) return mdp303Status;
+#endif
     return ret;
 }
 
@@ -816,6 +864,9 @@ void hwc_dump(struct hwc_composer_device_1* dev, char *buff, int buff_len)
     dumpsys_log(aBuf, "Qualcomm HWC state:\n");
     dumpsys_log(aBuf, "  MDPVersion=%d\n", ctx->mMDP.version);
     dumpsys_log(aBuf, "  DisplayPanel=%c\n", ctx->mMDP.panel);
+#ifdef USE_MDP3
+    vee3mdp::dump(ctx, aBuf);
+#endif
     for(int dpy = 0; dpy < HWC_NUM_DISPLAY_TYPES; dpy++) {
         if(ctx->mMDPComp[dpy])
             ctx->mMDPComp[dpy]->dump(aBuf);

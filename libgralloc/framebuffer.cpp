@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+#define ATRACE_TAG ATRACE_TAG_GRAPHICS
+#include <utils/Trace.h>
 #include <sys/mman.h>
 
 #include <cutils/log.h>
@@ -90,10 +92,29 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
     const size_t offset = hnd->base - m->framebuffer->base;
     m->info.activate = FB_ACTIVATE_VBL;
     m->info.yoffset = offset / m->finfo.line_length;
-    if (ioctl(m->framebuffer->fd, FBIOPUT_VSCREENINFO, &m->info) == -1) {
-        ALOGE("%s: FBIOPUT_VSCREENINFO for primary failed, str: %s",
-                __FUNCTION__, strerror(errno));
-        return -errno;
+    // VEE3 V2.2: opt-in fixed-mode page flip, preserving VBL and DMA waits.
+    char pan[PROPERTY_VALUE_MAX];
+    char device[PROPERTY_VALUE_MAX];
+    property_get("debug.vee3.pan", pan, "0");
+    const bool requested = !strcmp(pan, "1");
+    if (requested) property_get("ro.product.device", device, "");
+    const bool direct = requested && !strcmp(device, "vee3") &&
+        m->info.xres == 240 && m->info.yres == 320 &&
+        m->info.bits_per_pixel == 32 && m->finfo.line_length == 1024 &&
+        m->info.xoffset == 0 && m->info.yres_virtual >= m->info.yres &&
+        m->info.yoffset <= m->info.yres_virtual - m->info.yres &&
+        m->finfo.ypanstep && !(m->info.yoffset % m->finfo.ypanstep) &&
+        !(m->info.vmode & FB_VMODE_YWRAP) && !m->info.reserved[0] &&
+        !(offset % m->finfo.line_length) &&
+        (hnd->flags & private_handle_t::PRIV_FLAGS_FRAMEBUFFER);
+    const unsigned long request = direct ? FBIOPAN_DISPLAY : FBIOPUT_VSCREENINFO;
+    ATRACE_NAME(direct ? "vee3: FBIOPAN_DISPLAY" : "vee3: FBIOPUT_VSCREENINFO");
+    if (ioctl(m->framebuffer->fd, request, &m->info) == -1) {
+        const int err = errno;
+        ALOGE("%s: %s failed: %s", __FUNCTION__,
+              direct ? "FBIOPAN_DISPLAY" : "FBIOPUT_VSCREENINFO", strerror(err));
+        // Do not retry: the driver may already have submitted the frame.
+        return -err;
     }
     return 0;
 }
@@ -319,8 +340,12 @@ int mapFrameBufferLocked(struct private_module_t* module)
                                         module->fbFormat, info.xres, info.yres);
     void* vaddr = mmap(0, fbSize, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
     if (vaddr == MAP_FAILED) {
-        ALOGE("Error mapping the framebuffer (%s)", strerror(errno));
-        return -errno;
+        const int err = errno;
+        ALOGE("Error mapping the framebuffer (%s)", strerror(err));
+        delete module->framebuffer;
+        module->framebuffer = NULL;
+        close(fd);
+        return -err;
     }
     module->framebuffer->base = intptr_t(vaddr);
     memset(vaddr, 0, fbSize);

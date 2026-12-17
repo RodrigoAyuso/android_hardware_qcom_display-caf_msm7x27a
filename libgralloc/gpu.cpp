@@ -89,6 +89,14 @@ int gpu_context_t::gralloc_alloc_buffer(size_t size, int usage,
         ALOGE_IF(eDataErr, "gralloc failed for eDataErr=%s",
                                           strerror(-eDataErr));
 
+        // VEE3 V3: never publish a partially allocated native handle.
+        if (eDataErr) {
+            IMemAlloc* allocator = mAllocCtrl->getAllocator(data.allocType);
+            if (allocator) {
+                allocator->free_buffer(data.base, data.size, data.offset, data.fd);
+            }
+            return eDataErr;
+        }
         if (usage & GRALLOC_USAGE_PRIVATE_EXTERNAL_ONLY) {
             flags |= private_handle_t::PRIV_FLAGS_EXTERNAL_ONLY;
         }
@@ -190,6 +198,7 @@ int gpu_context_t::gralloc_alloc_framebuffer_locked(size_t size, int usage,
 
     const uint32_t bufferMask = m->bufferMask;
     const uint32_t numBuffers = m->numBuffers;
+    if (!numBuffers || numBuffers >= 32) return -EINVAL;
     size_t bufferSize = m->finfo.line_length * m->info.yres;
 
     //adreno needs FB size to be page aligned
@@ -211,8 +220,10 @@ int gpu_context_t::gralloc_alloc_framebuffer_locked(size_t size, int usage,
 
     // create a "fake" handle for it
     intptr_t vaddr = intptr_t(m->framebuffer->base);
+    const int fbFd = dup(m->framebuffer->fd);
+    if (fbFd < 0) return -errno;
     private_handle_t* hnd = new private_handle_t(
-        dup(m->framebuffer->fd), bufferSize,
+        fbFd, bufferSize,
         private_handle_t::PRIV_FLAGS_USES_PMEM |
         private_handle_t::PRIV_FLAGS_FRAMEBUFFER,
         BUFFER_TYPE_UI, m->fbFormat, m->info.xres,
@@ -320,9 +331,24 @@ int gpu_context_t::alloc_impl(int w, int h, int format, int usage,
 int gpu_context_t::free_impl(private_handle_t const* hnd) {
     private_module_t* m = reinterpret_cast<private_module_t*>(common.module);
     if (hnd->flags & private_handle_t::PRIV_FLAGS_FRAMEBUFFER) {
-        const size_t bufferSize = m->finfo.line_length * m->info.yres;
-        int index = (hnd->base - m->framebuffer->base) / bufferSize;
-        m->bufferMask &= ~(1<<index);
+        // Allocation and release must use the same alignment and lock.
+        pthread_mutex_lock(&m->lock);
+        const size_t bufferSize =
+            roundUpToPageSize(m->finfo.line_length * m->info.yres);
+        if (!m->framebuffer || !bufferSize || hnd->offset < 0 ||
+                (size_t)hnd->offset % bufferSize ||
+                !m->numBuffers || m->numBuffers >= 32) {
+            pthread_mutex_unlock(&m->lock);
+            return -EINVAL;
+        }
+        const size_t index = (size_t)hnd->offset / bufferSize;
+        if (index >= (size_t)m->numBuffers || !(m->bufferMask & (1U << index))) {
+            pthread_mutex_unlock(&m->lock);
+            return -EINVAL;
+        }
+        m->bufferMask &= ~(1U << index);
+        pthread_mutex_unlock(&m->lock);
+        if (hnd->fd >= 0) close(hnd->fd);
     } else {
 
         terminateBuffer(&m->base, const_cast<private_handle_t*>(hnd));

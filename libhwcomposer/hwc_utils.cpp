@@ -113,11 +113,22 @@ static int openFramebufferDevice(hwc_context_t *ctx)
 
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].fd = fb_fd;
     //xres, yres may not be 32 aligned
-    ctx->dpyAttr[HWC_DISPLAY_PRIMARY].stride = finfo.line_length /(info.xres/8);
+    const unsigned bytesPerPixel = info.bits_per_pixel / 8;
+    if (bytesPerPixel && !(info.bits_per_pixel % 8) &&
+            !(finfo.line_length % bytesPerPixel)) {
+        ctx->dpyAttr[HWC_DISPLAY_PRIMARY].stride = finfo.line_length / bytesPerPixel;
+    } else {
+        ALOGW("Unexpected framebuffer bpp/line_length; using xres as stride");
+        ctx->dpyAttr[HWC_DISPLAY_PRIMARY].stride = info.xres;
+    }
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].xres = info.xres;
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].yres = info.yres;
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].xdpi = xdpi;
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].ydpi = ydpi;
+    if (!(fps >= 1.0f && fps <= 240.0f)) {
+        ALOGW("Invalid framebuffer refresh rate; falling back to 60 Hz");
+        fps = 60.0f;
+    }
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].vsync_period = 1000000000l / fps;
     ctx->dpyAttr[HWC_DISPLAY_PRIMARY].secure = true;
 
@@ -1134,7 +1145,7 @@ int hwc_sync(hwc_context_t *ctx, hwc_display_contents_1_t* list, int dpy,
                 if(list->hwLayers[i].compositionType == HWC_BLIT) {
                     //For Blit, the app layers should be released when the Blit is
                     //complete. This fd was passed from copybit->draw
-                    list->hwLayers[i].releaseFenceFd = dup(fd);
+                    list->hwLayers[i].releaseFenceFd = fd >= 0 ? dup(fd) : -1;
                 } else {
                     list->hwLayers[i].releaseFenceFd = dup(releaseFd);
                 }

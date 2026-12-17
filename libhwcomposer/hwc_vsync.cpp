@@ -26,6 +26,8 @@
 #include <linux/msm_mdp.h>
 #include <sys/resource.h>
 #include <sys/prctl.h>
+#include <time.h>
+#include <utils/Timers.h>
 #include "hwc_utils.h"
 #include "string.h"
 #include "external.h"
@@ -67,6 +69,8 @@ static void *vsync_loop(void *param)
 
     uint64_t cur_timestamp = 0;
     uint64_t last_timestamp = 0;
+    nsecs_t next_fake = 0;
+    uint32_t fake_period = 0;
     ssize_t len = -1;
     int fd_timestamp = -1;
     bool fb1_vsync = false;
@@ -98,6 +102,7 @@ static void *vsync_loop(void *param)
 
     do {
         if (LIKELY(!ctx->vstate.fakevsync)) {
+            next_fake = 0;
             len = pread(fd_timestamp, vdata, MAX_DATA - 1, 0);
             if (len <= 0) {
                 if (len < 0 && errno == EINTR)
@@ -120,9 +125,31 @@ static void *vsync_loop(void *param)
             }
             last_timestamp = cur_timestamp;
         } else {
-            const uint32_t period = ctx->dpyAttr[dpy].vsync_period;
-            usleep(period >= 1000000 ? period / 1000 : 16667);
-            cur_timestamp = systemTime();
+            // Absolute monotonic deadlines avoid accumulated drift.
+            uint32_t period = ctx->dpyAttr[dpy].vsync_period;
+            if (period < 1000000 || period > 1000000000) period = 16666667;
+            const nsecs_t now = systemTime();
+            if (!next_fake || fake_period != period) {
+                next_fake = now + period;
+                fake_period = period;
+            } else if (next_fake <= now) {
+                next_fake += ((now - next_fake) / period + 1) * period;
+            }
+            struct timespec deadline;
+            deadline.tv_sec = next_fake / 1000000000LL;
+            deadline.tv_nsec = next_fake % 1000000000LL;
+            int err;
+            do {
+                err = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);
+            } while (err == EINTR);
+            if (err) {
+                usleep(period / 1000);
+                cur_timestamp = systemTime();
+                next_fake = 0;
+            } else {
+                cur_timestamp = next_fake;
+                next_fake += period;
+            }
         }
         // send timestamp to HAL
         if(ctx->vstate.enable) {

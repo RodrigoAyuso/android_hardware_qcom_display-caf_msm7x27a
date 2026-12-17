@@ -32,6 +32,7 @@
 #include <sys/mman.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include <cutils/log.h>
 #include <errno.h>
 #include <gralloc_priv.h>
@@ -106,6 +107,7 @@ int IonAlloc::alloc_buffer(alloc_data& data)
             err = -errno;
             ALOGE("%s: Failed to map the allocated memory: %s",
                   __FUNCTION__, strerror(errno));
+            close(fd_data.fd); // VEE3 V3: MAP succeeded; mmap failed.
             ioctl(mIonFd, ION_IOC_FREE, &handle_data);
             return err;
         }
@@ -152,7 +154,7 @@ int IonAlloc::map_buffer(void **pBase, size_t size, int offset, int fd)
 
     base = mmap(0, size, PROT_READ| PROT_WRITE,
                 MAP_SHARED, fd, 0);
-    *pBase = base;
+    *pBase = base == MAP_FAILED ? NULL : base;
     if(base == MAP_FAILED) {
         err = -errno;
         ALOGE("ion: Failed to map memory in the client: %s",

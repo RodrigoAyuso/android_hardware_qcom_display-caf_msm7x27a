@@ -415,6 +415,31 @@ struct hwc_context_t {
     qhwc::ListStats listStats[HWC_NUM_DISPLAY_TYPES];
     qhwc::LayerProp *layerProp[HWC_NUM_DISPLAY_TYPES];
     size_t layerPropCapacity[HWC_NUM_DISPLAY_TYPES];
+
+#ifdef USE_MDP3
+    // MDP303 V2.1 state; initialized by the context's existing memset.
+    int mdp303Mode;
+    bool mdp303Selected, mdp303Failed, mdp303Invalidate;
+    unsigned mdp303Reject[10];
+    unsigned mdp303Presented, mdp303Errors, mdp303LastUs, mdp303MaxUs;
+    unsigned mdp303Opaque, mdp303AlphaOnly;
+    unsigned mdp303LastWaitUs, mdp303ModeChanges, mdp303EwmaUs;
+    unsigned mdp303Streak, mdp303Profile;
+    int mdp303LastError;
+    int64_t mdp303CooldownUntil;
+    struct Mdp303Timing {
+        uint64_t count, sumUs;
+        unsigned maxUs, bins[6];
+    };
+    struct Mdp303ModeStats {
+        unsigned decisions[10], opaque, alpha, selected, presented, errors;
+        unsigned originalSets, originalErrors, rgbGate, costGate, cooldownGate;
+        unsigned warmupGate, slowFallbacks;
+        Mdp303Timing timing[7];
+    };
+    Mdp303ModeStats mdp303Stats[5];
+#endif
+
     qhwc::MDPComp *mMDPComp[HWC_NUM_DISPLAY_TYPES];
     qhwc::HwcDebug *mHwcDebug[HWC_NUM_DISPLAY_TYPES];
     hwc_rect_t mViewFrame[HWC_NUM_DISPLAY_TYPES];
