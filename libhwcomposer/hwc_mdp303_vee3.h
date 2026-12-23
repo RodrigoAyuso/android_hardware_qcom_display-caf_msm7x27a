@@ -150,7 +150,10 @@ static bool isTarget(const hwc_context_t* c) {
            c->dpyAttr[0].yres == H && !c->mMDP.hasOverlay;
 }
 static void beginFrame(hwc_context_t* c) {
-    const int requested = isTarget(c) ? mode() : 0;
+    static unsigned frame = 0;
+    static int wanted = 0;
+    if (frame++ % 30 == 0) wanted = mode(); // the property is polled, not free
+    const int requested = isTarget(c) ? wanted : 0;
     if (requested != c->mdp303Mode) {
         c->mdp303Streak = 0;
         c->mdp303Profile = 0;

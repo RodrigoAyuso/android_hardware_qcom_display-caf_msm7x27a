@@ -1033,7 +1033,8 @@ int hwc_sync(hwc_context_t *ctx, hwc_display_contents_1_t* list, int dpy,
     int retireFd = -1;
 #endif
     int fbFd = -1;
-    bool swapzero = false;
+    static unsigned frame = 0;
+    static bool swapzero = false;
     int mdpVersion = qdutils::MDPVersion::getInstance().getMDPVersion();
     LayerProp *layerProp = ctx->layerProp[dpy];
 
@@ -1049,10 +1050,11 @@ int hwc_sync(hwc_context_t *ctx, hwc_display_contents_1_t* list, int dpy,
     data.retire_fen_fd = &retireFd;
 #endif
 
-    char property[PROPERTY_VALUE_MAX];
-    if(property_get("debug.egl.swapinterval", property, "1") > 0) {
-        if(atoi(property) == 0)
-            swapzero = true;
+    // Called with mDrawLock held; the property is read again every 30 frames.
+    if (frame++ % 30 == 0) {
+        char property[PROPERTY_VALUE_MAX];
+        property_get("debug.egl.swapinterval", property, "1");
+        swapzero = atoi(property) == 0;
     }
     bool isExtAnimating = false;
     if(dpy)
