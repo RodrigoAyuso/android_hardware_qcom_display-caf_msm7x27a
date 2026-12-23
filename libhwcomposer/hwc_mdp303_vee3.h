@@ -74,6 +74,19 @@ static bool safeSource(const private_handle_t* h) {
         uint64_t(h->width) * h->height * bpp(h->format) <= uint64_t(h->size);
 }
 
+// The PPP turns the picture while it copies it, so a landscape game needs no
+// GLES pass. Only for one layer: blending over a turned base is not validated.
+static bool quarterTurn(uint32_t transform) {
+    return transform == HWC_TRANSFORM_ROT_90 || transform == HWC_TRANSFORM_ROT_270;
+}
+static int rotationFlags(uint32_t transform) {
+    switch (transform) {
+        case HWC_TRANSFORM_ROT_90: return MDP_ROT_90;
+        case HWC_TRANSFORM_ROT_270: return MDP_ROT_270;
+        default: return MDP_ROT_NOP;
+    }
+}
+
 // Validate the complete frame. Never mix GLES and PPP in one target.
 static Reject eligible(hwc_context_t* c, const hwc_display_contents_1_t* l,
                        int expectedType, bool* needsAlpha) {
@@ -95,7 +108,9 @@ static Reject eligible(hwc_context_t* c, const hwc_display_contents_1_t* l,
     unsigned area = 0;
     for (size_t i = 0; i < n; ++i) {
         const hwc_layer_1_t& a = l->hwLayers[i];
-        if (a.compositionType != expectedType || a.flags || a.transform ||
+        const bool turned = quarterTurn(a.transform);
+        if (a.compositionType != expectedType || a.flags ||
+            (a.transform && !(turned && n == 1)) ||
             a.planeAlpha != 255) return FLAGS;
         const private_handle_t* h = handle(a.handle);
         if (!h) return MEMORY;
@@ -116,8 +131,9 @@ static Reject eligible(hwc_context_t* c, const hwc_display_contents_1_t* l,
             src.bottom != s.bottom) return GEOMETRY;
         const hwc_rect_t& d = a.displayFrame;
         if (!validRect(d, W, H) || !validRect(src, h->width, h->height) ||
-            src.right - src.left != d.right - d.left ||
-            src.bottom - src.top != d.bottom - d.top) return GEOMETRY;
+            src.right - src.left != (turned ? d.bottom - d.top : d.right - d.left) ||
+            src.bottom - src.top != (turned ? d.right - d.left : d.bottom - d.top))
+            return GEOMETRY;
         if (i == 0 && !sameRect(d, screen)) return COVERAGE;
         // No complex clipping, holes or rounded regions.
         if (a.visibleRegionScreen.numRects != 1 || !a.visibleRegionScreen.rects ||
@@ -347,7 +363,7 @@ static int compose(hwc_context_t* c, hwc_display_contents_1_t* l) {
         rect(req.dst_rect, a.displayFrame);
         req.alpha = MDP_ALPHA_NOP;
         req.transp_mask = MDP_TRANSP_NOP;
-        req.flags = MDP_MEMORY_ID_TYPE_FB;
+        req.flags = MDP_MEMORY_ID_TYPE_FB | rotationFlags(a.transform);
         if (a.blending == HWC_BLENDING_PREMULT) req.flags |= MDP_BLEND_FG_PREMULT;
     }
     const nsecs_t start = systemTime();
