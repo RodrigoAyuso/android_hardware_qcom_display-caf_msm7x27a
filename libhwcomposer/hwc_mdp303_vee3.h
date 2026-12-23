@@ -249,13 +249,16 @@ static void finishSet(hwc_context_t* c, bool selected, int result, nsecs_t start
     if (!selected) { ++s.originalSets; if (result) ++s.originalErrors; return; }
     if (result) return;
     if (c->mdp303Mode != 4) return;
-    const uint64_t rawWork = uint64_t(c->mdp303LastWaitUs) + c->mdp303LastUs;
+    // With a single layer (profile 1) the wait is the app's own rendering, which
+    // GLES would have to wait for as well; only the copy itself is a cost.
+    const bool single = c->mdp303Profile == 1;
+    const uint64_t rawWork = uint64_t(single ? 0 : c->mdp303LastWaitUs) + c->mdp303LastUs;
     const unsigned work = rawWork > 1000000u ? 1000000u : unsigned(rawWork);
     c->mdp303EwmaUs = c->mdp303EwmaUs ?
         (7 * c->mdp303EwmaUs + work) / 8 : work;
     // Thresholds are experimental, not a measured GLES-vs-PPP crossover.
     if (c->mdp303LastUs > 6000 || work > 8000 ||
-            c->mdp303EwmaUs > 6000 || us > 20000) {
+            c->mdp303EwmaUs > 6000 || (!single && us > 20000)) {
         c->mdp303CooldownUntil = systemTime() + 2000000000LL;
         c->mdp303Streak = 0;
         c->mdp303EwmaUs = 0;
