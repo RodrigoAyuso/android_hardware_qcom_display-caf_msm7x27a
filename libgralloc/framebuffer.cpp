@@ -93,12 +93,18 @@ static int fb_post(struct framebuffer_device_t* dev, buffer_handle_t buffer)
     m->info.activate = FB_ACTIVATE_VBL;
     m->info.yoffset = offset / m->finfo.line_length;
     // VEE3 V2.2: opt-in fixed-mode page flip, preserving VBL and DMA waits.
-    char pan[PROPERTY_VALUE_MAX];
-    char device[PROPERTY_VALUE_MAX];
-    property_get("debug.vee3.pan", pan, "0");
-    const bool requested = !strcmp(pan, "1");
-    if (requested) property_get("ro.product.device", device, "");
-    const bool direct = requested && !strcmp(device, "vee3") &&
+    // Properties are read again every 30 frames only; one thread posts frames.
+    static unsigned frame = 0;
+    static bool requested = false;
+    if (frame++ % 30 == 0) {
+        char pan[PROPERTY_VALUE_MAX];
+        char device[PROPERTY_VALUE_MAX];
+        property_get("debug.vee3.pan", pan, "0");
+        property_get("ro.hardware", device, "");
+        requested = !strcmp(pan, "1") &&
+            (!strcmp(device, "vee3") || !strcmp(device, "v1"));
+    }
+    const bool direct = requested &&
         m->info.xres == 240 && m->info.yres == 320 &&
         m->info.bits_per_pixel == 32 && m->finfo.line_length == 1024 &&
         m->info.xoffset == 0 && m->info.yres_virtual >= m->info.yres &&
