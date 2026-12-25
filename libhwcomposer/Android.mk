@@ -11,13 +11,18 @@ LOCAL_C_INCLUDES              := $(common_includes) $(kernel_includes) \
 LOCAL_SHARED_LIBRARIES        := $(common_libs) libEGL liboverlay \
                                  libexternal libqdutils libhardware_legacy \
                                  libdl libmemalloc libqservice libsync \
-                                 libbinder libmedia libvirtual libskia
+                                 libbinder libvirtual
 LOCAL_CFLAGS                  := $(common_flags) -DLOG_TAG=\"qdhwcomposer\"
 ifeq ($(GET_DISPLAY_SECURE_STATUS_FROM_HWC),true)
     LOCAL_CFLAGS += -DGET_DISPLAY_SECURE_STATUS_FROM_HWC
 endif
 ifeq ($(TARGET_BOARD_PLATFORM),msm7x27a)
+    # SurfaceFlinger loads this module before the boot animation. Do without
+    # the PNG dumps and the secure sessions, which would bring 28 libraries.
     LOCAL_CFLAGS += -DUSE_MDP3
+else
+    LOCAL_CFLAGS += -DHWC_PNG_DUMP -DHWC_SECURE_SESSION
+    LOCAL_SHARED_LIBRARIES += libmedia libskia
 endif
 LOCAL_ADDITIONAL_DEPENDENCIES := $(common_deps)
 LOCAL_SRC_FILES               := hwc.cpp          \

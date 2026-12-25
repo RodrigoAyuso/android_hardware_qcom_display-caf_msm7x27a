@@ -34,7 +34,10 @@
 #include <sys/types.h>
 #include <cutils/log.h>
 #include <binder/IServiceManager.h>
+#include <binder/Parcel.h>
+#ifdef HWC_SECURE_SESSION
 #include <media/IMediaDeathNotifier.h>
+#endif
 #include <IQClient.h>
 
 struct hwc_context_t;
@@ -52,6 +55,7 @@ public:
             android::Parcel* outParcel);
 
 private:
+#ifdef HWC_SECURE_SESSION
     //Notifies of Media Player death
     class MPDeathNotifier : public android::IMediaDeathNotifier {
     public:
@@ -59,9 +63,12 @@ private:
         virtual void died();
         hwc_context_t *mHwcContext;
     };
+#endif
 
     hwc_context_t *mHwcContext;
+#ifdef HWC_SECURE_SESSION
     const android::sp<android::IMediaDeathNotifier> mMPDeathNotifier;
+#endif
 };
 }; // namespace qClient
 #endif // ANDROID_QCLIENT_H

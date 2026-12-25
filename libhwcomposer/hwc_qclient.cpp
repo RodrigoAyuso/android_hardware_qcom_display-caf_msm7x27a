@@ -39,8 +39,10 @@ using namespace qService;
 namespace qClient {
 
 // ----------------------------------------------------------------------------
-QClient::QClient(hwc_context_t *ctx) : mHwcContext(ctx),
-        mMPDeathNotifier(new MPDeathNotifier(ctx))
+QClient::QClient(hwc_context_t *ctx) : mHwcContext(ctx)
+#ifdef HWC_SECURE_SESSION
+        , mMPDeathNotifier(new MPDeathNotifier(ctx))
+#endif
 {
     ALOGD_IF(QCLIENT_DEBUG, "QClient Constructor invoked");
 }
@@ -52,9 +54,11 @@ QClient::~QClient()
 
 static void securing(hwc_context_t *ctx, uint32_t startEnd) {
     Locker::Autolock _sl(ctx->mDrawLock);
+#ifdef HWC_SECURE_SESSION
     //The only way to make this class in this process subscribe to media
     //player's death.
     IMediaDeathNotifier::getMediaPlayerService();
+#endif
 
     ctx->mSecuring = startEnd;
     //We're done securing
@@ -74,6 +78,7 @@ static void unsecuring(hwc_context_t *ctx, uint32_t startEnd) {
         ctx->proc->invalidate(ctx->proc);
 }
 
+#ifdef HWC_SECURE_SESSION
 void QClient::MPDeathNotifier::died() {
     Locker::Autolock _sl(mHwcContext->mDrawLock);
     ALOGD_IF(QCLIENT_DEBUG, "Media Player died");
@@ -82,6 +87,7 @@ void QClient::MPDeathNotifier::died() {
     if(mHwcContext->proc)
         mHwcContext->proc->invalidate(mHwcContext->proc);
 }
+#endif
 
 static android::status_t screenRefresh(hwc_context_t *ctx) {
     status_t result = NO_INIT;

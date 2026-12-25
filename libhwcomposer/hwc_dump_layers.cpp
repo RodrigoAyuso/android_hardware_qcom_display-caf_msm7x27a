@@ -36,7 +36,7 @@
 #include <cutils/log.h>
 #include <sys/stat.h>
 #include <comptype.h>
-#ifdef QCOM_BSP
+#if defined(QCOM_BSP) && defined(HWC_PNG_DUMP)
 #include <SkBitmap.h>
 #include <SkImageEncoder.h>
 #endif
@@ -304,7 +304,7 @@ void HwcDebug::dumpLayer(size_t layerIndex, hwc_layer_1_t hwLayers[])
     }
 
     getHalPixelFormatStr(hnd->format, pixFormatStr);
-#ifdef QCOM_BSP
+#if defined(QCOM_BSP) && defined(HWC_PNG_DUMP)
     if (needDumpPng && hnd->base) {
         bool bResult = false;
         char dumpFilename[PATH_MAX];
